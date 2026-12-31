@@ -1,17 +1,28 @@
 import { createClient } from '@supabase/supabase-js';
-import { CostCategory, DayIndex, ItineraryItem } from '../types';
+import {
+  ChecklistCategory,
+  ChecklistItem,
+  CostCategory,
+  DayIndex,
+  ItineraryItem,
+  PartnerNames,
+  Payer,
+} from '../types';
 
 export interface TripStatePayload {
   itinerary: ItineraryItem[];
   motorbikeDays: Record<DayIndex, boolean>;
   exchangeRate: number;
   optionalBikeCostMYR: number;
+  partnerNames: PartnerNames;
+  checklist: ChecklistItem[];
 }
 
 export interface TripSettingsPayload {
   motorbikeDays: Record<DayIndex, boolean>;
   exchangeRate: number;
   optionalBikeCostMYR: number;
+  partnerNames: PartnerNames;
 }
 
 export interface TripActivityLog {
@@ -28,6 +39,7 @@ interface TripRow {
   motorbike_days: Record<DayIndex, boolean>;
   exchange_rate: number;
   optional_bike_cost_myr: number;
+  partner_names: PartnerNames | null;
   updated_at: string;
 }
 
@@ -50,8 +62,18 @@ interface ItineraryItemRow {
   is_fixed_anchor: boolean;
   status: 'upcoming' | 'done' | 'disrupted';
   actual_spend_myr: number | null;
+  paid_by: Payer | null;
+  custom_maps_url: string | null;
   replaced_from_title: string | null;
   updated_at: string;
+}
+
+interface ChecklistRow {
+  id: string;
+  trip_code: string;
+  label: string;
+  category: ChecklistCategory;
+  checked: boolean;
 }
 
 interface ActivityLogRow {
@@ -106,6 +128,8 @@ function itemToRow(tripCode: string, item: ItineraryItem) {
     is_fixed_anchor: Boolean(item.isFixedAnchor),
     status: item.status,
     actual_spend_myr: item.actualSpendMYR ?? null,
+    paid_by: item.paidBy ?? null,
+    custom_maps_url: item.customMapsUrl ?? null,
     replaced_from_title: item.replacedFromTitle ?? null,
   };
 }
@@ -129,6 +153,8 @@ function rowToItem(row: ItineraryItemRow): ItineraryItem {
     isFixedAnchor: Boolean(row.is_fixed_anchor),
     status: row.status,
     actualSpendMYR: row.actual_spend_myr !== null ? Number(row.actual_spend_myr) : undefined,
+    paidBy: row.paid_by ?? undefined,
+    customMapsUrl: row.custom_maps_url ?? undefined,
     replacedFromTitle: row.replaced_from_title ?? undefined,
   };
 }
@@ -136,13 +162,16 @@ function rowToItem(row: ItineraryItemRow): ItineraryItem {
 export async function fetchFullTrip(tripCode: string): Promise<{
   exists: boolean;
   data: TripStatePayload | null;
+  checklistTableReady: boolean;
   logs: TripActivityLog[];
   updatedAt?: string;
   error?: string;
 }> {
-  if (!supabase) return { exists: false, data: null, logs: [], error: 'unconfigured' };
+  if (!supabase) {
+    return { exists: false, data: null, checklistTableReady: false, logs: [], error: 'unconfigured' };
+  }
 
-  const [tripRes, itemsRes, logsRes] = await Promise.all([
+  const [tripRes, itemsRes, logsRes, checkRes] = await Promise.all([
     supabase.from('trips').select('*').eq('trip_code', tripCode).maybeSingle(),
     supabase
       .from('itinerary_items')
@@ -156,10 +185,19 @@ export async function fetchFullTrip(tripCode: string): Promise<{
       .eq('trip_code', tripCode)
       .order('created_at', { ascending: false })
       .limit(10),
+    supabase
+      .from('trip_checklist_items')
+      .select('id, trip_code, label, category, checked')
+      .eq('trip_code', tripCode)
+      .order('category', { ascending: true }),
   ]);
 
-  if (tripRes.error) return { exists: false, data: null, logs: [], error: tripRes.error.message };
-  if (itemsRes.error) return { exists: false, data: null, logs: [], error: itemsRes.error.message };
+  if (tripRes.error) {
+    return { exists: false, data: null, checklistTableReady: false, logs: [], error: tripRes.error.message };
+  }
+  if (itemsRes.error) {
+    return { exists: false, data: null, checklistTableReady: false, logs: [], error: itemsRes.error.message };
+  }
 
   const logs: TripActivityLog[] = ((logsRes.data as ActivityLogRow[] | null) ?? []).map((r) => ({
     id: r.id,
@@ -168,8 +206,18 @@ export async function fetchFullTrip(tripCode: string): Promise<{
     createdAt: r.created_at,
   }));
 
+  const checklistTableReady = !checkRes.error;
+  const checklist: ChecklistItem[] = checklistTableReady
+    ? ((checkRes.data as ChecklistRow[] | null) ?? []).map((r) => ({
+        id: r.id,
+        label: r.label,
+        category: r.category,
+        checked: Boolean(r.checked),
+      }))
+    : [];
+
   if (!tripRes.data) {
-    return { exists: false, data: null, logs };
+    return { exists: false, data: null, checklistTableReady, logs };
   }
 
   const tripRow = tripRes.data as TripRow;
@@ -182,7 +230,10 @@ export async function fetchFullTrip(tripCode: string): Promise<{
       motorbikeDays: tripRow.motorbike_days ?? { 1: true, 2: true, 3: false, 4: false },
       exchangeRate: Number(tripRow.exchange_rate) || 3600,
       optionalBikeCostMYR: Number(tripRow.optional_bike_cost_myr) || 0,
+      partnerNames: tripRow.partner_names ?? { me: 'Aku', partner: 'Pasangan' },
+      checklist,
     },
+    checklistTableReady,
     logs,
     updatedAt: tripRow.updated_at,
   };
@@ -201,6 +252,7 @@ export async function saveTripSettings(
       motorbike_days: settings.motorbikeDays,
       exchange_rate: settings.exchangeRate,
       optional_bike_cost_myr: settings.optionalBikeCostMYR,
+      partner_names: settings.partnerNames,
       updated_at: updatedAt,
     },
     { onConflict: 'trip_code' }
@@ -225,6 +277,23 @@ export async function upsertItineraryItem(
   return { ok: true, updatedAt };
 }
 
+export async function batchUpsertItineraryItems(
+  tripCode: string,
+  items: ItineraryItem[]
+): Promise<{ ok: boolean; updatedAt?: string; error?: string }> {
+  if (!supabase) return { ok: false, error: 'unconfigured' };
+  if (items.length === 0) return { ok: true };
+
+  const updatedAt = new Date().toISOString();
+  const rows = items.map((item) => ({ ...itemToRow(tripCode, item), updated_at: updatedAt }));
+  const { error } = await supabase
+    .from('itinerary_items')
+    .upsert(rows, { onConflict: 'trip_code,id' });
+
+  if (error) return { ok: false, error: error.message };
+  return { ok: true, updatedAt };
+}
+
 export async function deleteItineraryItem(
   tripCode: string,
   itemId: string
@@ -241,6 +310,63 @@ export async function deleteItineraryItem(
   return { ok: true };
 }
 
+export async function seedChecklistItems(
+  tripCode: string,
+  items: ChecklistItem[]
+): Promise<{ ok: boolean; error?: string }> {
+  if (!supabase || items.length === 0) return { ok: true };
+
+  const rows = items.map((item) => ({
+    trip_code: tripCode,
+    id: item.id,
+    label: item.label,
+    category: item.category,
+    checked: item.checked,
+  }));
+  const { error } = await supabase
+    .from('trip_checklist_items')
+    .upsert(rows, { onConflict: 'trip_code,id' });
+  if (error) return { ok: false, error: error.message };
+  return { ok: true };
+}
+
+export async function upsertChecklistItem(
+  tripCode: string,
+  item: ChecklistItem
+): Promise<{ ok: boolean; updatedAt?: string; error?: string }> {
+  if (!supabase) return { ok: false, error: 'unconfigured' };
+
+  const updatedAt = new Date().toISOString();
+  const { error } = await supabase.from('trip_checklist_items').upsert(
+    {
+      trip_code: tripCode,
+      id: item.id,
+      label: item.label,
+      category: item.category,
+      checked: item.checked,
+      updated_at: updatedAt,
+    },
+    { onConflict: 'trip_code,id' }
+  );
+  if (error) return { ok: false, error: error.message };
+  return { ok: true, updatedAt };
+}
+
+export async function deleteChecklistItem(
+  tripCode: string,
+  itemId: string
+): Promise<{ ok: boolean; error?: string }> {
+  if (!supabase) return { ok: false, error: 'unconfigured' };
+
+  const { error } = await supabase
+    .from('trip_checklist_items')
+    .delete()
+    .eq('trip_code', tripCode)
+    .eq('id', itemId);
+  if (error) return { ok: false, error: error.message };
+  return { ok: true };
+}
+
 export async function seedFullTrip(
   tripCode: string,
   state: TripStatePayload
@@ -251,6 +377,7 @@ export async function seedFullTrip(
     motorbikeDays: state.motorbikeDays,
     exchangeRate: state.exchangeRate,
     optionalBikeCostMYR: state.optionalBikeCostMYR,
+    partnerNames: state.partnerNames,
   });
   if (!settingsRes.ok) return settingsRes;
 
@@ -261,6 +388,9 @@ export async function seedFullTrip(
       .upsert(rows, { onConflict: 'trip_code,id' });
     if (error) return { ok: false, error: error.message };
   }
+
+  // Non-fatal if checklist table hasn't been migrated yet
+  await seedChecklistItems(tripCode, state.checklist);
 
   return { ok: true, updatedAt: settingsRes.updatedAt };
 }
@@ -328,6 +458,11 @@ export function subscribeFullTrip(
     .on(
       'postgres_changes',
       { event: '*', schema: 'public', table: 'itinerary_items', filter: `trip_code=eq.${tripCode}` },
+      scheduleRefresh
+    )
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'trip_checklist_items', filter: `trip_code=eq.${tripCode}` },
       scheduleRefresh
     )
     .on(

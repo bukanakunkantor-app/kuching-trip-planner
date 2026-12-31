@@ -8,21 +8,31 @@ import {
 } from 'lucide-react';
 import {
   AppTab,
+  ChecklistCategory,
+  ChecklistItem,
   DayIndex,
+  DisruptionMood,
   ItineraryItem,
   LocationState,
+  PartnerNames,
+  Payer,
   Place,
   ScoredRecommendation,
   TimeState,
+  WeatherSummary,
 } from './types';
 import { INITIAL_ITINERARY } from './data/initialItinerary';
+import { INITIAL_CHECKLIST } from './data/initialChecklist';
 import { DAY_META, LOCATION_PRESETS } from './data/places';
-import { addMinutes, getKuchingNow } from './utils/time';
+import { addMinutes, getKuchingNow, timeToMinutes } from './utils/time';
 import { estimateTravel } from './utils/geo';
+import { fetchKuchingWeather } from './utils/weather';
 import {
   SyncStatus,
   TripActivityLog,
   TripStatePayload,
+  batchUpsertItineraryItems,
+  deleteChecklistItem,
   deleteItineraryItem,
   fetchFullTrip,
   isSupabaseConfigured,
@@ -30,8 +40,10 @@ import {
   normalizeTripCode,
   replaceAllItineraryItems,
   saveTripSettings,
+  seedChecklistItems,
   seedFullTrip,
   subscribeFullTrip,
+  upsertChecklistItem,
   upsertItineraryItem,
 } from './lib/supabase';
 import { TopContextBar } from './components/TopContextBar';
@@ -40,6 +52,8 @@ import { AdaptiveView } from './components/AdaptiveView';
 import { ReplanModal } from './components/ReplanModal';
 import { ExploreMapView } from './components/ExploreMapView';
 import { BudgetView } from './components/BudgetView';
+import { EditItemModal, EditItemPayload } from './components/EditItemModal';
+import { TripKitModal } from './components/TripKitModal';
 
 const STORAGE_KEY = 'kuchingflow_state_v1';
 const TRIP_CODE_KEY = 'kuchingflow_trip_code';
@@ -49,6 +63,11 @@ const DEFAULT_MOTOR_DAYS: Record<DayIndex, boolean> = {
   2: true,
   3: false,
   4: false,
+};
+
+const DEFAULT_PARTNER_NAMES: PartnerNames = {
+  me: 'Aku',
+  partner: 'Pasangan',
 };
 
 function getInitialTripCode(): string {
@@ -78,6 +97,11 @@ function loadSavedState(): TripStatePayload {
           motorbikeDays: parsed.motorbikeDays ?? DEFAULT_MOTOR_DAYS,
           exchangeRate: parsed.exchangeRate ?? 3600,
           optionalBikeCostMYR: parsed.optionalBikeCostMYR ?? 0,
+          partnerNames: parsed.partnerNames ?? DEFAULT_PARTNER_NAMES,
+          checklist:
+            Array.isArray(parsed.checklist) && parsed.checklist.length > 0
+              ? parsed.checklist
+              : INITIAL_CHECKLIST,
         };
       }
     }
@@ -89,15 +113,17 @@ function loadSavedState(): TripStatePayload {
     motorbikeDays: DEFAULT_MOTOR_DAYS,
     exchangeRate: 3600,
     optionalBikeCostMYR: 0,
+    partnerNames: DEFAULT_PARTNER_NAMES,
+    checklist: INITIAL_CHECKLIST,
   };
 }
 
 function getEffectiveDayFromWeekday(weekday: number): DayIndex {
   const map: Record<number, DayIndex> = {
-    5: 1, // Fri
-    6: 2, // Sat
-    0: 3, // Sun
-    1: 4, // Mon
+    5: 1,
+    6: 2,
+    0: 3,
+    1: 4,
   };
   return map[weekday] ?? 1;
 }
@@ -123,7 +149,10 @@ export default function App() {
   const [optionalBikeCostMYR, setOptionalBikeCostMYR] = useState<number>(
     initial.optionalBikeCostMYR
   );
+  const [partnerNames, setPartnerNames] = useState<PartnerNames>(initial.partnerNames);
+  const [checklist, setChecklist] = useState<ChecklistItem[]>(initial.checklist);
 
+  const [weather, setWeather] = useState<WeatherSummary | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>(
     isSupabaseConfigured ? 'syncing' : 'unconfigured'
   );
@@ -132,7 +161,7 @@ export default function App() {
 
   const selfWriteUntilRef = useRef(0);
   const latestStateRef = useRef<TripStatePayload>(initial);
-  const skipBudgetDebounceRef = useRef(true);
+  const skipSettingsDebounceRef = useRef(true);
 
   useEffect(() => {
     latestStateRef.current = {
@@ -140,8 +169,10 @@ export default function App() {
       motorbikeDays,
       exchangeRate,
       optionalBikeCostMYR,
+      partnerNames,
+      checklist,
     };
-  }, [itinerary, motorbikeDays, exchangeRate, optionalBikeCostMYR]);
+  }, [itinerary, motorbikeDays, exchangeRate, optionalBikeCostMYR, partnerNames, checklist]);
 
   const [location, setLocation] = useState<LocationState>({
     ...LOCATION_PRESETS[0],
@@ -158,11 +189,16 @@ export default function App() {
   });
 
   const [replanTarget, setReplanTarget] = useState<ItineraryItem | null>(null);
+  const [replanInitialMood, setReplanInitialMood] = useState<DisruptionMood>('all');
+  const [editModal, setEditModal] = useState<
+    { mode: 'create' } | { mode: 'edit'; item: ItineraryItem } | null
+  >(null);
+  const [tripKitOpen, setTripKitOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
-    window.setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 2800);
+    window.setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3000);
   }, []);
 
   const markSelfWrite = useCallback(() => {
@@ -196,6 +232,18 @@ export default function App() {
     [tripCode, markSelfWrite, prependLog]
   );
 
+  // Fetch live weather (Open-Meteo, free & no API key) for Kuching city or Bengoh Dam (Day 2)
+  useEffect(() => {
+    let active = true;
+    const forBengoh = activeDay === 2;
+    void fetchKuchingWeather(forBengoh).then((res) => {
+      if (active) setWeather(res);
+    });
+    return () => {
+      active = false;
+    };
+  }, [activeDay]);
+
   // Persist to localStorage immediately
   useEffect(() => {
     try {
@@ -204,14 +252,16 @@ export default function App() {
         motorbikeDays,
         exchangeRate,
         optionalBikeCostMYR,
+        partnerNames,
+        checklist,
       };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
     } catch {
       // ignore quota errors
     }
-  }, [itinerary, motorbikeDays, exchangeRate, optionalBikeCostMYR]);
+  }, [itinerary, motorbikeDays, exchangeRate, optionalBikeCostMYR, partnerNames, checklist]);
 
-  // Initial fetch & realtime subscription from Supabase (3-table normalized schema)
+  // Initial fetch & realtime subscription from Supabase
   useEffect(() => {
     if (!isSupabaseConfigured) {
       setSyncStatus('unconfigured');
@@ -231,11 +281,22 @@ export default function App() {
       setActivityLogs(res.logs);
 
       if (res.exists && res.data) {
-        skipBudgetDebounceRef.current = true;
+        skipSettingsDebounceRef.current = true;
         setItinerary(res.data.itinerary.length > 0 ? res.data.itinerary : INITIAL_ITINERARY);
         setMotorbikeDays(res.data.motorbikeDays);
         setExchangeRate(res.data.exchangeRate);
         setOptionalBikeCostMYR(res.data.optionalBikeCostMYR);
+        setPartnerNames(res.data.partnerNames);
+
+        if (res.checklistTableReady) {
+          if (res.data.checklist.length > 0) {
+            setChecklist(res.data.checklist);
+          } else if (!isRemoteEvent) {
+            // Seed default checklist when table is newly created and empty
+            void seedChecklistItems(tripCode, latestStateRef.current.checklist);
+          }
+        }
+
         setLastSyncedAt(res.updatedAt ?? new Date().toISOString());
         setSyncStatus('synced');
         if (isRemoteEvent) {
@@ -270,29 +331,30 @@ export default function App() {
     };
   }, [tripCode, showToast, markSelfWrite, prependLog]);
 
-  // Debounced settings save when user edits exchangeRate or optionalBikeCostMYR
+  // Debounced settings save (kurs, biaya motor, nama patungan)
   useEffect(() => {
     if (!isSupabaseConfigured) return;
-    if (skipBudgetDebounceRef.current) {
-      skipBudgetDebounceRef.current = false;
+    if (skipSettingsDebounceRef.current) {
+      skipSettingsDebounceRef.current = false;
       return;
     }
 
     const timer = window.setTimeout(() => {
       runDbWrite(
-        'update_budget',
-        `Update kurs RM 1 = Rp ${exchangeRate.toLocaleString('id-ID')} / motor RM ${optionalBikeCostMYR}`,
+        'update_settings',
+        `Update pengaturan (kurs ${exchangeRate.toLocaleString('id-ID')})`,
         () =>
           saveTripSettings(tripCode, {
             motorbikeDays: latestStateRef.current.motorbikeDays,
             exchangeRate,
             optionalBikeCostMYR,
+            partnerNames,
           })
       );
     }, 650);
 
     return () => window.clearTimeout(timer);
-  }, [exchangeRate, optionalBikeCostMYR, tripCode, runDbWrite]);
+  }, [exchangeRate, optionalBikeCostMYR, partnerNames, tripCode, runDbWrite]);
 
   // Update live Kuching clock every 30s
   useEffect(() => {
@@ -314,7 +376,7 @@ export default function App() {
       url.searchParams.set('trip', nextCode);
       window.history.replaceState({}, '', url.toString());
     } catch {
-      // ignore URL/storage errors
+      // ignore
     }
     setTripCode(nextCode);
     showToast(`Kode trip diganti ke: ${nextCode}`);
@@ -334,7 +396,7 @@ export default function App() {
         void logTripActivity(tripCode, 'manual_sync', 'Sinkronisasi manual semua jadwal').then(
           prependLog
         );
-        showToast('Semua jadwal tersimpan ke Supabase!');
+        showToast('Semua jadwal & checklist tersimpan!');
       } else {
         setSyncStatus(navigator.onLine ? 'error' : 'offline');
         showToast('Gagal menyimpan ke Supabase — tersimpan lokal');
@@ -351,6 +413,18 @@ export default function App() {
         .catch(() => showToast(`Salin link ini: ${shareUrl}`));
     } else {
       showToast(`Salin link ini: ${shareUrl}`);
+    }
+  };
+
+  const handleCopyHotelAddress = () => {
+    const addr = 'Urban Capsule Kuching, Jalan Haji Taha, 93400 Kuching, Sarawak, Malaysia';
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard
+        .writeText(addr)
+        .then(() => showToast('Alamat hotel berhasil disalin!'))
+        .catch(() => showToast(addr));
+    } else {
+      showToast(addr);
     }
   };
 
@@ -401,6 +475,7 @@ export default function App() {
           motorbikeDays: nextMotorDays,
           exchangeRate: latestStateRef.current.exchangeRate,
           optionalBikeCostMYR: latestStateRef.current.optionalBikeCostMYR,
+          partnerNames: latestStateRef.current.partnerNames,
         })
     );
   };
@@ -431,18 +506,25 @@ export default function App() {
     }
   };
 
-  const handleUpdateActualSpend = (id: string, amount: number | undefined) => {
+  const handleUpdateActualSpend = (
+    id: string,
+    amount: number | undefined,
+    paidBy?: Payer
+  ) => {
     const current = itinerary.find((i) => i.id === id);
     if (!current) return;
-    const updated: ItineraryItem = { ...current, actualSpendMYR: amount };
+    const updated: ItineraryItem = { ...current, actualSpendMYR: amount, paidBy };
     setItinerary((prev) => prev.map((item) => (item.id === id ? updated : item)));
+    const payerLabel = paidBy === 'partner' ? partnerNames.partner : partnerNames.me;
     showToast(
-      amount !== undefined ? `Pengeluaran aktual dicatat: RM ${amount}` : 'Catatan aktual dihapus'
+      amount !== undefined
+        ? `Aktual RM ${amount} (${payerLabel})`
+        : 'Catatan aktual dihapus'
     );
     runDbWrite(
       'update_spend',
       amount !== undefined
-        ? `Aktual RM ${amount} (${current.title})`
+        ? `Aktual RM ${amount} oleh ${payerLabel} (${current.title})`
         : `Hapus aktual (${current.title})`,
       () => upsertItineraryItem(tripCode, updated)
     );
@@ -479,6 +561,77 @@ export default function App() {
       'swap_plan_b',
       `Plan B H${current.day}: ${current.title} → ${place.name}`,
       () => upsertItineraryItem(tripCode, updated)
+    );
+  };
+
+  const handleSaveEditedItem = (payload: EditItemPayload) => {
+    if (!editModal) return;
+    if (editModal.mode === 'edit') {
+      const updated: ItineraryItem = {
+        ...editModal.item,
+        ...payload,
+      };
+      setItinerary((prev) => prev.map((i) => (i.id === updated.id ? updated : i)));
+      showToast(`Agenda diperbarui: ${updated.title}`);
+      runDbWrite('edit_item', `Edit H${updated.day}: ${updated.title}`, () =>
+        upsertItineraryItem(tripCode, updated)
+      );
+    } else {
+      const newItem: ItineraryItem = {
+        id: `custom-${Date.now()}`,
+        day: activeDay,
+        placeId: 'custom',
+        ...payload,
+        originalTransportMYR: 0,
+        transportModeLabel: motorbikeDays[activeDay] ? 'Motor Sewa (RM 0)' : 'Spot Custom',
+        transportCoveredByMotor: motorbikeDays[activeDay],
+        status: 'upcoming',
+      };
+      setItinerary((prev) => [...prev, newItem]);
+      showToast(`Spot custom ditambahkan ke Hari ${activeDay}`);
+      runDbWrite('add_custom', `Spot custom H${activeDay}: ${newItem.title}`, () =>
+        upsertItineraryItem(tripCode, newItem)
+      );
+    }
+  };
+
+  const handleShiftDay = (minutes: 30 | 60) => {
+    const dayAnchors = itinerary.filter((i) => i.day === activeDay && i.isFixedAnchor);
+    const toShift = itinerary.filter(
+      (i) => i.day === activeDay && !i.isFixedAnchor && i.status !== 'done'
+    );
+    if (toShift.length === 0) {
+      showToast('Tidak ada agenda fleksibel tersisa untuk digeser');
+      return;
+    }
+
+    const shiftedItems: ItineraryItem[] = toShift.map((item) => ({
+      ...item,
+      startTime: addMinutes(item.startTime, minutes),
+      endTime: addMinutes(item.endTime, minutes),
+    }));
+
+    const hasCollision = shiftedItems.some((s) => {
+      const sStart = timeToMinutes(s.startTime);
+      const sEnd = timeToMinutes(s.endTime);
+      return dayAnchors.some((a) => {
+        const aStart = timeToMinutes(a.startTime);
+        const aEnd = timeToMinutes(a.endTime);
+        return sStart < aEnd && sEnd > aStart;
+      });
+    });
+
+    const shiftedMap = new Map(shiftedItems.map((i) => [i.id, i]));
+    setItinerary((prev) => prev.map((i) => shiftedMap.get(i.id) ?? i));
+    showToast(
+      hasCollision
+        ? `Digeser +${minutes} mnt — cek potensi tabrakan dgn Agenda Kunci!`
+        : `${shiftedItems.length} agenda Hari ${activeDay} digeser +${minutes} mnt`
+    );
+    runDbWrite(
+      'shift_schedule',
+      `Geser jadwal H${activeDay} +${minutes} mnt (${shiftedItems.length} agenda)`,
+      () => batchUpsertItineraryItems(tripCode, shiftedItems)
     );
   };
 
@@ -529,12 +682,55 @@ export default function App() {
     setTab('itinerary');
   };
 
+  const handleToggleChecklist = (id: string) => {
+    const current = checklist.find((i) => i.id === id);
+    if (!current) return;
+    const updated: ChecklistItem = { ...current, checked: !current.checked };
+    setChecklist((prev) => prev.map((i) => (i.id === id ? updated : i)));
+    runDbWrite(
+      'checklist_toggle',
+      `Checklist ${updated.checked ? 'siap' : 'batal'}: ${updated.label}`,
+      () => upsertChecklistItem(tripCode, updated)
+    );
+  };
+
+  const handleAddChecklist = (label: string, category: ChecklistCategory) => {
+    const newItem: ChecklistItem = {
+      id: `ck-${Date.now()}`,
+      label,
+      category,
+      checked: false,
+    };
+    setChecklist((prev) => [...prev, newItem]);
+    showToast(`Ditambahkan ke checklist: ${label}`);
+    runDbWrite('checklist_add', `Tambah checklist: ${label}`, () =>
+      upsertChecklistItem(tripCode, newItem)
+    );
+  };
+
+  const handleDeleteChecklist = (id: string) => {
+    const current = checklist.find((i) => i.id === id);
+    setChecklist((prev) => prev.filter((i) => i.id !== id));
+    if (current) {
+      runDbWrite('checklist_delete', `Hapus checklist: ${current.label}`, () =>
+        deleteChecklistItem(tripCode, id)
+      );
+    }
+  };
+
+  const handleTriggerReplan = (item: ItineraryItem, mood: DisruptionMood = 'all') => {
+    setReplanInitialMood(mood);
+    setReplanTarget(item);
+  };
+
   const handleResetPlan = () => {
-    skipBudgetDebounceRef.current = true;
+    skipSettingsDebounceRef.current = true;
     setItinerary(INITIAL_ITINERARY);
     setMotorbikeDays(DEFAULT_MOTOR_DAYS);
     setExchangeRate(3600);
     setOptionalBikeCostMYR(0);
+    setPartnerNames(DEFAULT_PARTNER_NAMES);
+    setChecklist(INITIAL_CHECKLIST);
     localStorage.removeItem(STORAGE_KEY);
     showToast('Jadwal direset ke Plan A awal');
     runDbWrite('reset_plan', 'Reset semua jadwal ke Plan A awal', async () => {
@@ -542,11 +738,18 @@ export default function App() {
         motorbikeDays: DEFAULT_MOTOR_DAYS,
         exchangeRate: 3600,
         optionalBikeCostMYR: 0,
+        partnerNames: DEFAULT_PARTNER_NAMES,
       });
       if (!s.ok) return s;
       const r = await replaceAllItineraryItems(tripCode, INITIAL_ITINERARY);
+      await seedChecklistItems(tripCode, INITIAL_CHECKLIST);
       return { ok: r.ok, updatedAt: s.updatedAt };
     });
+  };
+
+  const checklistProgress = {
+    done: checklist.filter((i) => i.checked).length,
+    total: checklist.length,
   };
 
   return (
@@ -614,8 +817,15 @@ export default function App() {
             location={location}
             effectiveTime={effectiveTime}
             effectiveDay={effectiveDay}
+            weather={weather}
+            checklistProgress={checklistProgress}
+            partnerNames={partnerNames}
+            onOpenTripKit={() => setTripKitOpen(true)}
+            onEditItem={(item) => setEditModal({ mode: 'edit', item })}
+            onOpenAddCustom={() => setEditModal({ mode: 'create' })}
+            onShiftDay={handleShiftDay}
             onToggleDone={handleToggleDone}
-            onTriggerReplan={setReplanTarget}
+            onTriggerReplan={handleTriggerReplan}
             onDeleteItem={handleDeleteItem}
             onUpdateActualSpend={handleUpdateActualSpend}
             onGoToAdaptive={() => setTab('adaptive')}
@@ -653,12 +863,14 @@ export default function App() {
             onChangeExchangeRate={setExchangeRate}
             optionalBikeCostMYR={optionalBikeCostMYR}
             onChangeBikeCost={setOptionalBikeCostMYR}
+            partnerNames={partnerNames}
+            onChangePartnerNames={setPartnerNames}
             onResetPlan={handleResetPlan}
           />
         )}
       </main>
 
-      {/* Mobile Fixed Bottom Navigation (Android & iPhone Safe Area) */}
+      {/* Mobile Fixed Bottom Navigation (4 Tabs, Android & iPhone Safe Area) */}
       <nav
         aria-label="Navigasi utama"
         className="pb-safe fixed inset-x-0 bottom-0 z-40 border-t border-stone-200/90 bg-white/95 backdrop-blur-md sm:hidden"
@@ -698,6 +910,7 @@ export default function App() {
       {/* Replan Modal */}
       <ReplanModal
         targetItem={replanTarget}
+        initialMood={replanInitialMood}
         onClose={() => setReplanTarget(null)}
         location={location}
         hasMotorbike={hasMotorbike}
@@ -705,11 +918,34 @@ export default function App() {
         onReplaceItem={handleReplaceItem}
       />
 
+      {/* Edit / Add Custom Item Modal */}
+      {editModal && (
+        <EditItemModal
+          mode={editModal.mode}
+          day={editModal.mode === 'edit' ? editModal.item.day : activeDay}
+          item={editModal.mode === 'edit' ? editModal.item : null}
+          defaultStartTime={effectiveTime}
+          onClose={() => setEditModal(null)}
+          onSave={handleSaveEditedItem}
+        />
+      )}
+
+      {/* Trip Kit Modal (Checklist + Info Hotel, NO Kontak Cepat) */}
+      <TripKitModal
+        open={tripKitOpen}
+        onClose={() => setTripKitOpen(false)}
+        checklist={checklist}
+        onToggleChecklist={handleToggleChecklist}
+        onAddChecklist={handleAddChecklist}
+        onDeleteChecklist={handleDeleteChecklist}
+        onCopyAddress={handleCopyHotelAddress}
+      />
+
       {/* Toast Notification */}
       {toast && (
-        <div className="fixed left-1/2 top-20 z-50 flex -translate-x-1/2 items-center gap-2 rounded-full bg-stone-900 px-4 py-2.5 text-xs font-bold text-white shadow-xl">
+        <div className="fixed left-1/2 top-20 z-50 flex max-w-[92vw] -translate-x-1/2 items-center gap-2 rounded-full bg-stone-900 px-4 py-2.5 text-xs font-bold text-white shadow-xl">
           <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" aria-hidden="true" />
-          <span className="whitespace-nowrap">{toast}</span>
+          <span className="truncate">{toast}</span>
         </div>
       )}
     </div>

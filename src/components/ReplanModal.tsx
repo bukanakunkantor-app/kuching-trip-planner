@@ -14,6 +14,7 @@ import { MoodChips } from './MoodChips';
 
 interface ReplanModalProps {
   targetItem: ItineraryItem | null;
+  initialMood?: DisruptionMood;
   onClose: () => void;
   location: LocationState;
   hasMotorbike: boolean;
@@ -23,13 +24,20 @@ interface ReplanModalProps {
 
 export const ReplanModal: React.FC<ReplanModalProps> = ({
   targetItem,
+  initialMood,
   onClose,
   location,
   hasMotorbike,
   itinerary,
   onReplaceItem,
 }) => {
-  const [mood, setMood] = useState<DisruptionMood>('all');
+  const [mood, setMood] = useState<DisruptionMood>(initialMood ?? 'all');
+
+  useEffect(() => {
+    if (targetItem) {
+      setMood(initialMood ?? 'all');
+    }
+  }, [targetItem, initialMood]);
 
   useEffect(() => {
     if (!targetItem) return;
