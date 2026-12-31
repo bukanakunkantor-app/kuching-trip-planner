@@ -3,4 +3,5 @@ dist
 .agents
 .vercel
 .env*
+!.env.example
 *.local
