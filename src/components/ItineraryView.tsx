@@ -35,6 +35,7 @@ import {
 import { DAY_META, PLACE_MAP } from '../data/places';
 import {
   KUCHING_PRAYER_TIMES,
+  PRAYER_ITINERARY_SLOTS,
   PRAYER_LIST,
   findNearestMosque,
   getNextPrayer,
@@ -128,7 +129,8 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
   const prayerSchedule = KUCHING_PRAYER_TIMES[activeDay];
   const nextPrayer = getNextPrayer(activeDay, effectiveTime);
   const nearestMosque = findNearestMosque(location.lat, location.lng, hasMotor);
-  const hasMasjidJamekInPlan = itinerary.some((i) => i.placeId === 'masjid-jamek-sarawak');
+  const existingIds = new Set(itinerary.map((i) => i.id));
+  const missingPrayerCount = PRAYER_ITINERARY_SLOTS.filter((s) => !existingIds.has(s.id)).length;
 
   const WeatherIcon = !weather
     ? Cloud
@@ -368,14 +370,14 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
             </div>
           </div>
 
-          {!hasMasjidJamekInPlan && (
+          {missingPrayerCount > 0 && (
             <button
               type="button"
               onClick={onInjectPrayerSlots}
               className="inline-flex min-h-[36px] items-center gap-1 rounded-xl bg-teal-600 px-3 text-[11px] font-bold text-white transition hover:bg-teal-700"
             >
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-              Sisipkan Sholat &amp; Masjid Jamek
+              Sisipkan {missingPrayerCount} Slot Sholat &amp; Rapikan Jam
             </button>
           )}
         </div>
@@ -509,16 +511,24 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
 
               {/* Card */}
               <div
-                className={`mb-1 flex-1 rounded-2xl border bg-white p-3.5 shadow-sm transition sm:p-4 ${
+                className={`mb-1 flex-1 rounded-2xl border p-3.5 shadow-sm transition sm:p-4 ${
                   isDone
                     ? 'border-emerald-200 bg-emerald-50/30 opacity-80'
+                    : place?.category === 'ibadah'
+                    ? 'border-teal-200 bg-teal-50/40 hover:border-teal-300'
                     : item.replacedFromTitle
-                    ? 'border-amber-300 ring-1 ring-amber-200/70'
-                    : 'border-stone-200 hover:border-emerald-300'
+                    ? 'border-amber-300 bg-white ring-1 ring-amber-200/70'
+                    : 'border-stone-200 bg-white hover:border-emerald-300'
                 }`}
               >
                 {/* Status Badges */}
                 <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
+                  {place?.category === 'ibadah' && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-teal-600 px-2 py-0.5 text-[10px] font-extrabold text-white">
+                      <MoonStar className="h-2.5 w-2.5" aria-hidden="true" />
+                      Waktu Sholat
+                    </span>
+                  )}
                   <button
                     type="button"
                     onClick={() => onToggleDone(item.id)}

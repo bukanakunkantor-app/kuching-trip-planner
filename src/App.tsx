@@ -23,7 +23,7 @@ import {
 } from './types';
 import { INITIAL_ITINERARY } from './data/initialItinerary';
 import { INITIAL_CHECKLIST } from './data/initialChecklist';
-import { PRAYER_ITINERARY_SLOTS } from './data/prayerTimes';
+import { PRAYER_ITINERARY_SLOTS, PRAYER_TIME_ADJUSTMENTS } from './data/prayerTimes';
 import { DAY_META, LOCATION_PRESETS } from './data/places';
 import { addMinutes, getKuchingNow, timeToMinutes } from './utils/time';
 import { estimateTravel } from './utils/geo';
@@ -727,16 +727,36 @@ export default function App() {
   const handleInjectPrayerSlots = () => {
     const existingIds = new Set(itinerary.map((i) => i.id));
     const missing = PRAYER_ITINERARY_SLOTS.filter((s) => !existingIds.has(s.id));
-    if (missing.length === 0) {
-      showToast('Semua slot sholat & Masjid Jamek sudah ada di jadwal!');
+
+    const adjusted: ItineraryItem[] = [];
+    const nextList = itinerary.map((item) => {
+      const adj = PRAYER_TIME_ADJUSTMENTS[item.id];
+      if (!adj) return item;
+      if (
+        item.startTime === adj.startTime &&
+        item.endTime === adj.endTime &&
+        item.durationMin === adj.durationMin
+      ) {
+        return item;
+      }
+      const updated = { ...item, ...adj };
+      adjusted.push(updated);
+      return updated;
+    });
+
+    if (missing.length === 0 && adjusted.length === 0) {
+      showToast('Semua 13 slot sholat & jamnya sudah rapi!');
       return;
     }
-    setItinerary((prev) => [...prev, ...missing]);
-    showToast(`${missing.length} slot sholat & Masjid Jamek ditambahkan!`);
+
+    setItinerary([...nextList, ...missing]);
+    showToast(
+      `+${missing.length} slot sholat disisipkan & ${adjusted.length} jam dirapikan!`
+    );
     runDbWrite(
       'add_prayer_slots',
-      `Sisipkan ${missing.length} slot sholat & Masjid Jamek`,
-      () => batchUpsertItineraryItems(tripCode, missing)
+      `Sisipkan ${missing.length} slot sholat & rapikan ${adjusted.length} jam`,
+      () => batchUpsertItineraryItems(tripCode, [...adjusted, ...missing])
     );
   };
 
