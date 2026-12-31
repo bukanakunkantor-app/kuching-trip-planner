@@ -146,6 +146,15 @@ export function getSmartRecommendations({
           score -= 18;
         }
         break;
+      case 'instagrammable':
+        if (place.isInstagrammable) {
+          score += 40;
+          reasons.unshift('Spot foto estetik / Instagrammable');
+          if (place.costMaxMYR === 0) score += 6;
+        } else {
+          score -= 22;
+        }
+        break;
       case 'budget': {
         const avgCost = (place.costMinMYR + place.costMaxMYR) / 2;
         if (avgCost === 0) {

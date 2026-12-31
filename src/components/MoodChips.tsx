@@ -4,6 +4,7 @@ import {
   BatteryLow,
   Utensils,
   Sparkles,
+  Camera,
   Wallet,
   Clock,
   SlidersHorizontal,
@@ -24,6 +25,7 @@ export const MOOD_OPTIONS: MoodOption[] = [
   { id: 'tired', label: 'Capek / Jompo', shortLabel: 'Capek', icon: <BatteryLow className="h-3.5 w-3.5" aria-hidden="true" />, desc: 'Prioritas pijat, kafe nyaman & minim jalan kaki.' },
   { id: 'hungry', label: 'Laper Berat', shortLabel: 'Lapar', icon: <Utensils className="h-3.5 w-3.5" aria-hidden="true" />, desc: 'Kuliner & kafe enak yang dekat dan buka.' },
   { id: 'hidden_gem', label: 'Hidden Gem', shortLabel: 'Hidden Gem', icon: <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />, desc: 'Spot lokal autentik, anti-mainstream.' },
+  { id: 'instagrammable', label: 'Spot Foto IG', shortLabel: 'Foto IG', icon: <Camera className="h-3.5 w-3.5" aria-hidden="true" />, desc: 'Mural estetik, bangunan heritage & view cantik buat OOTD/Instagram.' },
   { id: 'budget', label: 'Mode Hemat', shortLabel: 'Hemat', icon: <Wallet className="h-3.5 w-3.5" aria-hidden="true" />, desc: 'Gratis atau makan enak di bawah RM 20.' },
   { id: 'open_now', label: 'Buka Sekarang', shortLabel: 'Buka', icon: <Clock className="h-3.5 w-3.5" aria-hidden="true" />, desc: 'Filter ketat hanya yang sedang buka di jam ini.' },
 ];

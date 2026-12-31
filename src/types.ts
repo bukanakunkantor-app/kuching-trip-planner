@@ -7,6 +7,7 @@ export type PlaceCategory =
   | 'hidden_gem'
   | 'relaksasi'
   | 'belanja'
+  | 'ibadah'
   | 'akomodasi'
   | 'transport';
 
@@ -59,6 +60,7 @@ export interface Place {
   costMaxMYR: number;
   durationMin: number;
   isHiddenGem: boolean;
+  isInstagrammable?: boolean;
   isIndoor: boolean;
   jompoFriendly: 1 | 2 | 3 | 4 | 5;
   halalStatus: HalalStatus;
@@ -110,6 +112,7 @@ export type DisruptionMood =
   | 'tired'
   | 'hungry'
   | 'hidden_gem'
+  | 'instagrammable'
   | 'budget'
   | 'open_now';
 

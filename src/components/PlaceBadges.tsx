@@ -1,5 +1,5 @@
 import React from 'react';
-import { Clock, Sparkles, Umbrella } from 'lucide-react';
+import { Camera, Clock, Sparkles, Umbrella } from 'lucide-react';
 import { OpenStatus, Place } from '../types';
 import { CATEGORY_LABELS, HALAL_BADGE } from '../utils/format';
 
@@ -43,6 +43,13 @@ export const PlaceBadges: React.FC<PlaceBadgesProps> = ({
         <span className="inline-flex items-center gap-0.5 rounded-full bg-purple-100 px-2 py-0.5 text-[11px] font-bold leading-none text-purple-900">
           <Sparkles className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
           Hidden Gem
+        </span>
+      )}
+
+      {place.isInstagrammable && !compact && (
+        <span className="inline-flex items-center gap-0.5 rounded-full border border-pink-200 bg-pink-50 px-2 py-0.5 text-[11px] font-bold leading-none text-pink-700">
+          <Camera className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+          Foto IG
         </span>
       )}
 

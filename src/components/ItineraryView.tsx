@@ -21,6 +21,7 @@ import {
   Cloud,
   Backpack,
   ClockArrowUp,
+  MoonStar,
 } from 'lucide-react';
 import {
   DayIndex,
@@ -32,6 +33,12 @@ import {
   WeatherSummary,
 } from '../types';
 import { DAY_META, PLACE_MAP } from '../data/places';
+import {
+  KUCHING_PRAYER_TIMES,
+  PRAYER_LIST,
+  findNearestMosque,
+  getNextPrayer,
+} from '../data/prayerTimes';
 import { estimateTravel, formatDistance, googleMapsUrl } from '../utils/geo';
 import { isPlaceOpen, timeToMinutes } from '../utils/time';
 import { formatMYR, formatMYRRange } from '../utils/format';
@@ -53,6 +60,7 @@ interface ItineraryViewProps {
   onEditItem: (item: ItineraryItem) => void;
   onOpenAddCustom: () => void;
   onShiftDay: (minutes: 30 | 60) => void;
+  onInjectPrayerSlots: () => void;
   onToggleDone: (id: string) => void;
   onTriggerReplan: (item: ItineraryItem, initialMood?: DisruptionMood) => void;
   onDeleteItem: (id: string) => void;
@@ -77,6 +85,7 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
   onEditItem,
   onOpenAddCustom,
   onShiftDay,
+  onInjectPrayerSlots,
   onToggleDone,
   onTriggerReplan,
   onDeleteItem,
@@ -116,6 +125,10 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
     ? estimateTravel(location.lat, location.lng, radarPlace.lat, radarPlace.lng, hasMotor)
     : null;
   const rainAlertForRadar = Boolean(weather?.isRainy && radarPlace && !radarPlace.isIndoor);
+  const prayerSchedule = KUCHING_PRAYER_TIMES[activeDay];
+  const nextPrayer = getNextPrayer(activeDay, effectiveTime);
+  const nearestMosque = findNearestMosque(location.lat, location.lng, hasMotor);
+  const hasMasjidJamekInPlan = itinerary.some((i) => i.placeId === 'masjid-jamek-sarawak');
 
   const WeatherIcon = !weather
     ? Cloud
@@ -337,6 +350,82 @@ export const ItineraryView: React.FC<ItineraryViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* Jadwal Sholat 5 Waktu Kuching (Zon SWK08) & Masjid Terdekat */}
+      <div className="rounded-2xl border border-teal-200 bg-white p-3.5 shadow-sm sm:p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-700">
+              <MoonStar className="h-4 w-4" aria-hidden="true" />
+            </div>
+            <div>
+              <h3 className="text-xs font-extrabold text-stone-900 sm:text-sm">
+                Jadwal Sholat Kuching (Zon SWK08)
+              </h3>
+              <p className="text-[11px] text-stone-500">
+                {dayMeta.dateLabel} · Berikutnya: <strong className="text-teal-700">{nextPrayer.label} {nextPrayer.time}</strong>
+              </p>
+            </div>
+          </div>
+
+          {!hasMasjidJamekInPlan && (
+            <button
+              type="button"
+              onClick={onInjectPrayerSlots}
+              className="inline-flex min-h-[36px] items-center gap-1 rounded-xl bg-teal-600 px-3 text-[11px] font-bold text-white transition hover:bg-teal-700"
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              Sisipkan Sholat &amp; Masjid Jamek
+            </button>
+          )}
+        </div>
+
+        <div className="mt-2.5 grid grid-cols-5 gap-1.5 text-center tabular-nums">
+          {PRAYER_LIST.map((p) => {
+            const isNext = p.key === nextPrayer.key;
+            return (
+              <div
+                key={p.key}
+                className={`rounded-xl border px-1 py-2 ${
+                  isNext
+                    ? 'border-teal-500 bg-teal-600 text-white shadow-2xs'
+                    : 'border-stone-200/80 bg-stone-50 text-stone-800'
+                }`}
+              >
+                <div className={`text-[10px] font-semibold ${isNext ? 'text-teal-100' : 'text-stone-500'}`}>
+                  {p.label}
+                </div>
+                <div className="mt-0.5 text-xs font-extrabold">{prayerSchedule[p.key]}</div>
+              </div>
+            );
+          })}
+        </div>
+
+        {nearestMosque && (
+          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-teal-50/70 px-3 py-2 text-[11px]">
+            <div className="min-w-0">
+              <span className="font-bold text-teal-900">Masjid/Surau terdekat: </span>
+              <span className="font-semibold text-stone-800">{nearestMosque.place.name}</span>
+              <span className="ml-1 text-stone-500 tabular-nums">
+                ({formatDistance(nearestMosque.travel.distanceKm)} · {nearestMosque.travel.durationMin} mnt {nearestMosque.travel.mode.toLowerCase()})
+              </span>
+            </div>
+            <a
+              href={googleMapsUrl(
+                nearestMosque.place.lat,
+                nearestMosque.place.lng,
+                nearestMosque.place.name
+              )}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex shrink-0 items-center gap-1 font-extrabold text-teal-700 hover:underline"
+            >
+              <ExternalLink className="h-3 w-3" aria-hidden="true" />
+              Maps
+            </a>
+          </div>
+        )}
+      </div>
 
       {/* Quick Utility Action Bar (Kit Trip, Smart Shift, Add Custom) */}
       <div className="no-scrollbar flex gap-2 overflow-x-auto pb-0.5">

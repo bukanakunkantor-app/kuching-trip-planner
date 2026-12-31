@@ -33,6 +33,7 @@ export const CATEGORY_LABELS: Record<PlaceCategory, string> = {
   hidden_gem: 'Hidden Gem',
   relaksasi: 'Pijat / Spa',
   belanja: 'Oleh-Oleh',
+  ibadah: 'Masjid / Surau',
   akomodasi: 'Hotel',
   transport: 'Terminal/Bandara',
 };

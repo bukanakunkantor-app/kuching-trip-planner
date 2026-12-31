@@ -3,6 +3,7 @@ import L from 'leaflet';
 import {
   Search,
   Sparkles,
+  Camera,
   Umbrella,
   Plus,
   ExternalLink,
@@ -47,6 +48,7 @@ const CATEGORIES: { id: 'all' | PlaceCategory; label: string }[] = [
   { id: 'kafe', label: 'Kafe' },
   { id: 'hidden_gem', label: 'Hidden Gem' },
   { id: 'wisata', label: 'Wisata' },
+  { id: 'ibadah', label: 'Masjid / Surau' },
   { id: 'relaksasi', label: 'Pijat' },
   { id: 'belanja', label: 'Oleh-Oleh' },
 ];
@@ -66,6 +68,7 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<'all' | PlaceCategory>('all');
   const [onlyHiddenGem, setOnlyHiddenGem] = useState(false);
+  const [onlyInstagrammable, setOnlyInstagrammable] = useState(false);
   const [onlyHalal, setOnlyHalal] = useState(false);
   const [onlyIndoor, setOnlyIndoor] = useState(false);
 
@@ -87,6 +90,7 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
         return false;
       }
       if (onlyHiddenGem && !p.isHiddenGem) return false;
+      if (onlyInstagrammable && !p.isInstagrammable) return false;
       if (onlyHalal && p.halalStatus !== 'halal' && p.halalStatus !== 'pork_free') return false;
       if (onlyIndoor && !p.isIndoor) return false;
       if (q) {
@@ -101,7 +105,7 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
         openStatus: isPlaceOpen(place, activeDay, effectiveTime),
       }))
       .sort((a, b) => a.travel.distanceKm - b.travel.distanceKm);
-  }, [query, category, onlyHiddenGem, onlyHalal, onlyIndoor, location, hasMotorbike, activeDay, effectiveTime]);
+  }, [query, category, onlyHiddenGem, onlyInstagrammable, onlyHalal, onlyIndoor, location, hasMotorbike, activeDay, effectiveTime]);
 
   // Initialize Leaflet map once
   useEffect(() => {
@@ -191,7 +195,14 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
     // Filtered explore pins (non-itinerary)
     filteredPlaces.forEach(({ place, travel, openStatus }) => {
       if (seenIds.has(place.id)) return;
-      const color = place.isHiddenGem ? '#9333ea' : '#d97706';
+      const color =
+        place.category === 'ibadah'
+          ? '#0d9488'
+          : place.id.startsWith('mural-') || (place.isInstagrammable && place.category === 'hidden_gem') || (place.isInstagrammable && place.costMaxMYR === 0)
+          ? '#db2777'
+          : place.isHiddenGem
+          ? '#9333ea'
+          : '#d97706';
       const dotIcon = L.divIcon({
         className: '',
         html: `<div style="width:16px;height:16px;border-radius:9999px;background:${color};border:2.5px solid #fff;box-shadow:0 2px 5px rgba(0,0,0,0.25);"></div>`,
@@ -278,6 +289,14 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
             <span className="h-2.5 w-2.5 rounded-full bg-amber-600" />
             Kuliner / Wisata
           </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2.5 w-2.5 rounded-full bg-teal-600" />
+            Masjid / Surau
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2.5 w-2.5 rounded-full bg-pink-600" />
+            Spot Foto IG
+          </span>
         </div>
       </div>
 
@@ -338,6 +357,19 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
           </button>
           <button
             type="button"
+            aria-pressed={onlyInstagrammable}
+            onClick={() => setOnlyInstagrammable((v) => !v)}
+            className={`inline-flex min-h-[34px] items-center gap-1 rounded-xl border px-2.5 text-[11px] font-bold transition ${
+              onlyInstagrammable
+                ? 'border-pink-300 bg-pink-100 text-pink-900'
+                : 'border-stone-200 bg-stone-50 text-stone-600'
+            }`}
+          >
+            <Camera className="h-3 w-3" aria-hidden="true" />
+            Spot Foto IG
+          </button>
+          <button
+            type="button"
             onClick={() => setOnlyHalal((v) => !v)}
             className={`inline-flex min-h-[34px] items-center gap-1 rounded-xl border px-2.5 text-[11px] font-bold transition ${
               onlyHalal
@@ -390,6 +422,12 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
                     <span className="inline-flex items-center gap-0.5 rounded-full bg-purple-100 px-2 py-0.5 text-[10px] font-bold text-purple-800">
                       <Sparkles className="h-2.5 w-2.5" />
                       Hidden Gem
+                    </span>
+                  )}
+                  {place.isInstagrammable && (
+                    <span className="inline-flex items-center gap-0.5 rounded-full border border-pink-200 bg-pink-50 px-2 py-0.5 text-[10px] font-bold text-pink-700">
+                      <Camera className="h-2.5 w-2.5" aria-hidden="true" />
+                      Foto IG
                     </span>
                   )}
                   {place.isIndoor && (

@@ -23,6 +23,7 @@ import {
 } from './types';
 import { INITIAL_ITINERARY } from './data/initialItinerary';
 import { INITIAL_CHECKLIST } from './data/initialChecklist';
+import { PRAYER_ITINERARY_SLOTS } from './data/prayerTimes';
 import { DAY_META, LOCATION_PRESETS } from './data/places';
 import { addMinutes, getKuchingNow, timeToMinutes } from './utils/time';
 import { estimateTravel } from './utils/geo';
@@ -723,6 +724,22 @@ export default function App() {
     setReplanTarget(item);
   };
 
+  const handleInjectPrayerSlots = () => {
+    const existingIds = new Set(itinerary.map((i) => i.id));
+    const missing = PRAYER_ITINERARY_SLOTS.filter((s) => !existingIds.has(s.id));
+    if (missing.length === 0) {
+      showToast('Semua slot sholat & Masjid Jamek sudah ada di jadwal!');
+      return;
+    }
+    setItinerary((prev) => [...prev, ...missing]);
+    showToast(`${missing.length} slot sholat & Masjid Jamek ditambahkan!`);
+    runDbWrite(
+      'add_prayer_slots',
+      `Sisipkan ${missing.length} slot sholat & Masjid Jamek`,
+      () => batchUpsertItineraryItems(tripCode, missing)
+    );
+  };
+
   const handleResetPlan = () => {
     skipSettingsDebounceRef.current = true;
     setItinerary(INITIAL_ITINERARY);
@@ -824,6 +841,7 @@ export default function App() {
             onEditItem={(item) => setEditModal({ mode: 'edit', item })}
             onOpenAddCustom={() => setEditModal({ mode: 'create' })}
             onShiftDay={handleShiftDay}
+            onInjectPrayerSlots={handleInjectPrayerSlots}
             onToggleDone={handleToggleDone}
             onTriggerReplan={handleTriggerReplan}
             onDeleteItem={handleDeleteItem}

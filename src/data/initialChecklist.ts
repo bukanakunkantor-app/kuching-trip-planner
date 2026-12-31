@@ -13,4 +13,5 @@ export const INITIAL_CHECKLIST: ChecklistItem[] = [
   { id: 'ck-colokan', label: 'Adaptor colokan kaki 3 UK (Type G)', category: 'gadget', checked: false },
   { id: 'ck-powerbank', label: 'Powerbank & kabel charger', category: 'gadget', checked: false },
   { id: 'ck-myr', label: 'Uang tunai MYR pecahan kecil (kopitiam & perahu tambang)', category: 'keuangan', checked: false },
+  { id: 'ck-ibadah', label: 'Mukena / sajadah travel lipat', category: 'umum', checked: false },
 ];
